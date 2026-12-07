@@ -3,7 +3,7 @@ services:
     name: docx2pdf
     runtime: docker
     plan: free
-    healthCheckPath: /
+    healthCheckPath: /healthz
     envVars:
       - key: PORT
         value: 10000
