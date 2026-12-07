@@ -1,62 +1,51 @@
-# DOCX → PDF 変換ツール
+# Word → PDF 変換ツール v2.0.0
 
-WordファイルをLibreOffice Headlessで高品質PDFに変換するWebアプリ。
+Word（DOCX / DOC）を LibreOffice Writer のヘッドレス機能で PDF に変換する Web アプリ。
+既存の /upload・/status・/download API を維持し、画面と処理管理を刷新しました。
 
 ## 機能
 
-- `.docx` / `.doc` をドラッグ＆ドロップでアップロード
-- 複数ファイル同時変換
-- Wordの「名前を付けて保存→PDF」と同等のレイアウト再現
-- 1時間後に自動削除
+- ドラッグ＆ドロップ、複数選択、個別削除、失敗時の再試行
+- 受付・待機・変換・完了・失敗を区別した進行表示
+- 日本語ファイル名を維持したPDF保存、別タブプレビュー、ZIP一括保存（同名は連番）
+- 1件50MiB、1回10件・約100MiB、変換待ちを含め最大10件、同時変換1件
+- PDFは最大80MiB、保存中のPDF合計256MiB、ジョブ最大32件、ZIP合計120MiB
+- 変換タイムアウト120秒、プロセスグループ終了、専用LibreOfficeプロファイル
+- 変換完了・失敗から1時間でジョブとPDFを削除、手動削除も可能
+- 変換処理終了後に元文書と作業用ファイルを削除
 
----
+## 注意事項
 
-## Renderへのデプロイ手順
+Microsoft WordのPDF出力と同一であることは保証しません。フォント、段組、縦書き、数式、複雑な図形や改ページは異なる場合があります。日本語 Noto CJK フォントをコンテナに同梱しています。
 
-### 1. GitHubにpush
+DOCXのZIP構造・展開サイズ・外部参照を検査し、マクロ付きDOCXおよび外部画像・テンプレート等への参照を拒否します。旧DOCはOLE署名を確認しますが、内部のすべての内容を検査できるわけではありません。専用プロファイルでマクロのセキュリティを最高レベルに設定し、非rootで動かしますが、これらは完全なサンドボックスではありません。公開運用にはネットワーク分離・追加のアクセス制限・定期的な依存関係更新も検討してください。
 
-```bash
-git init
-git add .
-git commit -m "first commit"
-git branch -M main
-git remote add origin https://github.com/YOUR_USERNAME/docx2pdf.git
-git push -u origin main
-```
+文書はサーバーに送信されます。児童情報、個人情報、機密文書はアップロードせず、端末上のWord等で変換してください。ジョブIDは一時的なアクセス用トークンなので共有しないでください。サーバーの再起動や異常終了では変換結果が失われる場合があります。処理強制終了や異常終了時の残存一時ファイルは、実行環境の一時領域の管理に依存します。
 
-### 2. Renderでサービス作成
+## Render
 
-1. [render.com](https://render.com) にサインアップ（GitHub連携）
-2. ダッシュボード → **New → Web Service**
-3. リポジトリを選択
-4. 以下を確認：
-   - **Runtime**: Docker（自動検出）
-   - **Plan**: Free
-5. **Create Web Service** をクリック
+従来のDocker構成のままデプロイできます。環境変数PORTを使用し、ヘルスチェックは /healthz です。
+無料インスタンスではスリープやメモリ制限によって待ち時間・失敗が発生する場合があります。
+ジョブをメモリで管理するため、Gunicornは必ず1 worker（preloadなし）、1インスタンスで起動してください。
 
-### 3. デプロイ完了
+## ローカル実行（Linux）
 
-- 初回ビルドは **5〜10分** かかります（LibreOfficeのインストールのため）
-- 完了後、`https://docx2pdf-XXXX.onrender.com` のURLが発行されます
+LibreOffice Writerをインストールしてから実行します。
 
-> ⚠️ **無料プランの注意点**  
-> 15分間アクセスがないとサービスがスリープします。  
-> 次のアクセス時に起動まで30〜60秒かかります。
+    python -m pip install -r requirements.txt
+    python app.py
+    # http://localhost:5000
 
----
+## Docker
 
-## ローカル実行
+    docker build -t docx2pdf .
+    docker run --rm -p 5000:10000 docx2pdf
+    # http://localhost:5000
 
-```bash
-pip install -r requirements.txt
-python3 app.py
-# → http://localhost:5000
-```
+## 検証
 
-## Dockerでローカル実行
+    python -m unittest discover -s tests -v
+    node --check static/app.js
 
-```bash
-docker build -t docx2pdf .
-docker run -p 5000:10000 docx2pdf
-# → http://localhost:5000
-```
+API、無効ファイル、外部参照、容量制限、PDF/ZIP保存、ファイル削除、期限切れ、エラー時の原本削除を検証します。LibreOfficeが利用可能な環境では、日本語DOCXの実変換もテストします。
+ブラウザ実機での表示と、実際のWord文書とのレイアウト比較は別途確認してください。
