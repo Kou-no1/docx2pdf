@@ -1,5 +1,7 @@
 import io
 import shutil
+import subprocess
+import threading
 import time
 import unittest
 import zipfile
@@ -57,7 +59,8 @@ class ApiTests(unittest.TestCase):
         result = self.client.get("/")
         self.assertEqual(result.status_code, 200)
         self.assertEqual(result.headers["Cache-Control"], "no-store")
-        self.assertEqual(self.client.get("/static/app.js").status_code, 200)
+        with self.client.get("/static/app.js") as script:
+            self.assertEqual(script.status_code, 200)
 
     def test_invalid_and_external(self):
         results = self.upload([(io.BytesIO(b"bad"), "a.docx"),
@@ -108,6 +111,30 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(self.wait(jid)["status"], "error")
             self.assertFalse((service.ROOT / jid).exists())
 
+    def test_bounded_queue_and_active_delete(self):
+        entered = threading.Event()
+        release = threading.Event()
+
+        def blocked(source, work):
+            entered.set()
+            if not release.wait(10):
+                raise service.ConversionError("test timeout")
+            return fake_convert(source, work)
+
+        with patch.object(service, "MAX_ACTIVE", 2), patch.object(service, "convert_document", blocked):
+            try:
+                first = self.upload([(word_file(), "first.docx")])[0]["job_id"]
+                self.assertTrue(entered.wait(5))
+                second = self.upload([(word_file(), "second.docx")])[0]["job_id"]
+                self.assertEqual(self.client.get("/status/" + first).json["status"], "converting")
+                self.assertEqual(self.client.get("/status/" + second).json["status"], "queued")
+                self.assertEqual(self.client.delete("/jobs/" + second).status_code, 409)
+                self.assertIn("error", self.upload([(word_file(), "third.docx")])[0])
+            finally:
+                release.set()
+            self.assertEqual(self.wait(first)["status"], "done")
+            self.assertEqual(self.wait(second)["status"], "done")
+
     @unittest.skipUnless(shutil.which("soffice"), "LibreOffice not installed")
     def test_real_japanese_docx(self):
         jid = self.upload([(word_file(), "日本語.docx")])[0]["job_id"]
@@ -116,6 +143,9 @@ class ApiTests(unittest.TestCase):
         with self.client.get("/download/" + jid) as response:
             self.assertTrue(response.data.startswith(b"%PDF-"))
             self.assertGreater(len(response.data), 500)
+            if shutil.which("pdftotext"):
+                extracted = subprocess.run(["pdftotext", "-", "-"], input=response.data, capture_output=True, check=True).stdout.decode("utf-8")
+                self.assertIn("日本語の変換テスト", "".join(extracted.split()))
 
 
 if __name__ == "__main__":
